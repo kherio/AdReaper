@@ -5,6 +5,9 @@ public final class SdkNames
 {
     private static final String[][] PREFIXES = {
             {"com.google.android.gms.ads", "AdMob"},
+            {"com.google.ads.interactivemedia", "Google IMA"},
+            {"com.google.android.exoplayer2.ext.ima", "Google IMA"},
+            {"androidx.media3.exoplayer.ima", "Google IMA"},
             {"com.google.ads", "AdMob"},
             {"com.applovin", "AppLovin"},
             {"com.ironsource", "LevelPlay"},
@@ -43,6 +46,24 @@ public final class SdkNames
             {"criteo", "Criteo"}, {"taboola", "Taboola"}, {"outbrain", "Outbrain"},
             {"amazon-adsystem", "Amazon Ads"}
     };
+
+    /** True for the video ad SDK (IMA) classes, which are handled even outside aggressive mode. */
+    public static boolean isVideoAdSdk(String className)
+    {
+        return className.startsWith("com.google.ads.interactivemedia")
+                || className.startsWith("com.google.android.exoplayer2.ext.ima")
+                || className.startsWith("androidx.media3.exoplayer.ima");
+    }
+
+    /** True if the class belongs to the package of a known ad SDK. */
+    public static boolean isKnownSdk(String className)
+    {
+        for (String[] p : PREFIXES)
+        {
+            if (className.startsWith(p[0])) return true;
+        }
+        return false;
+    }
 
     /** Readable ad network name for a blocked host; "Network" when unknown. */
     public static String labelForHost(String host)
