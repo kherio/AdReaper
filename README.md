@@ -37,6 +37,12 @@ How it works:
 - **Rule-based blocking** – a JSON rule set (bundled + your own) that can hide views by class or id,
   kill activities and block arbitrary methods, globally or per app.
 - **URL filtering** – optional per-app WebView filtering using the bundled host/pattern lists.
+- **Automatic SDK hooking** – in aggressive mode the module walks the classes of the app, finds those
+  of known ad SDKs (by package prefix) and hooks their load / show methods, whatever the exact class
+  names are in that version. Video ads (Google IMA `requestAds`) are always covered.
+- **Advertising ID** – apps asking for it get an all-zero ID with ad personalization off.
+- **In-app domain blocking** – optional: connections to ad domains fail inside the app, for any SDK.
+- **Native feed ads** – rows of a list labelled "Ad", "Sponsored", "Promoted"... are collapsed.
 - **Per-app control** – Auto / Blacklist / Whitelist modes with per-app toggles and blocking
   statistics.
 

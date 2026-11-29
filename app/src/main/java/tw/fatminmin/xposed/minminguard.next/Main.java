@@ -28,6 +28,8 @@ import tw.fatminmin.xposed.minminguard.next.blocker.AppRules;
 import tw.fatminmin.xposed.minminguard.next.blocker.Blocker;
 import tw.fatminmin.xposed.minminguard.next.blocker.Heuristics;
 import tw.fatminmin.xposed.minminguard.next.blocker.Inspector;
+import tw.fatminmin.xposed.minminguard.next.blocker.AdIdBlocking;
+import tw.fatminmin.xposed.minminguard.next.blocker.AutoHook;
 import tw.fatminmin.xposed.minminguard.next.blocker.FeedAdBlocking;
 import tw.fatminmin.xposed.minminguard.next.blocker.NameBlocking;
 import tw.fatminmin.xposed.minminguard.next.blocker.NetworkBlocking;
@@ -301,6 +303,13 @@ public class Main implements IXposedHookZygoteInit, IXposedHookLoadPackage
 
                     // Full-screen interstitial / rewarded activity killer
                     ActivityBlocking.blockInterstitialActivities(packageName, lpparam);
+
+                    // Hook the load / show methods of ad SDK classes (all SDKs in aggressive
+                    // mode, only video ads / IMA otherwise)
+                    AutoHook.install(packageName, lpparam, Heuristics.isAggressive());
+
+                    // Advertising ID: report "ad personalization off" (all zeros)
+                    AdIdBlocking.install(packageName, lpparam);
 
                     // Native ads inside RecyclerView feeds (rows labelled "Ad", "Sponsored"...)
                     if (pref.getBoolean(Common.KEY_FEED_ADS, true))
