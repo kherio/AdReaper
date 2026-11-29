@@ -1,8 +1,12 @@
 package tw.fatminmin.xposed.minminguard.next.blocker;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.lang.reflect.Member;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Enumeration;
@@ -10,6 +14,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 import dalvik.system.DexFile;
 import de.robv.android.xposed.XC_MethodHook;
@@ -59,7 +65,7 @@ public final class AutoHook
             {
                 try
                 {
-                    scan(pkg, lpparam.classLoader, full);
+                    scan(pkg, lpparam, full);
                 }
                 catch (Throwable e)
                 {
@@ -72,7 +78,7 @@ public final class AutoHook
         t.start();
     }
 
-    private static void scan(final String pkg, ClassLoader cl, boolean full)
+    private static void scan(final String pkg, XC_LoadPackage.LoadPackageParam lpparam, boolean full)
     {
         final XC_MethodHook hook = new XC_MethodHook()
         {
@@ -87,16 +93,39 @@ public final class AutoHook
             }
         };
 
-        int classes = 0, hooks = 0;
-        for (String name : classNames(cl))
+        ClassLoader cl = lpparam.classLoader;
+        List<String> names = classNames(cl);
+        String source = "ART";
+        if (names.isEmpty())
+        {
+            // Newer Android versions hide the loader's dex list: read the APK dex files instead.
+            names = namesFromApks(lpparam);
+            source = "APK";
+        }
+
+        int classes = 0, hooks = 0, inSdk = 0;
+        List<String> sample = new ArrayList<>();
+        for (String name : names)
         {
             if (hooks >= MAX_HOOKS) break;
             if (full ? !SdkNames.isKnownSdk(name) : !SdkNames.isVideoAdSdk(name)) continue;
+            inSdk++;
             String simple = name.substring(name.lastIndexOf('.') + 1);
             try
             {
                 Class<?> c = Class.forName(name, false, cl); // no static initializers run
                 int before = hooks;
+                if (sample.size() < 4 && Inspector.isEnabled())
+                {
+                    StringBuilder sb = new StringBuilder(name).append(":");
+                    int n = 0;
+                    for (Method m : c.getDeclaredMethods())
+                    {
+                        if (n++ >= 8) break;
+                        sb.append(' ').append(m.getName());
+                    }
+                    sample.add(sb.toString());
+                }
                 boolean adClass = full && AD_CLASS.matcher(simple).find() && !NOT_AD_CLASS.matcher(simple).find();
                 for (Method m : c.getDeclaredMethods())
                 {
@@ -119,7 +148,15 @@ public final class AutoHook
 
         if (Inspector.isEnabled())
         {
-            XposedBridge.log("[AdReaper/AutoHook] " + pkg + ": " + hooks + " methods hooked in " + classes + " SDK classes");
+            XposedBridge.log("[AdReaper/AutoHook] " + pkg + ": scanned " + names.size() + " classes (" + source
+                    + "), " + inSdk + " in ad SDK packages, " + hooks + " methods hooked in " + classes + " classes");
+            if (hooks == 0)
+            {
+                for (String line : sample)
+                {
+                    XposedBridge.log("[AdReaper/AutoHook]   no match, methods are: " + line);
+                }
+            }
         }
     }
 
@@ -149,6 +186,94 @@ public final class AutoHook
         {
         }
         return out;
+    }
+
+    /** Class names read straight from the dex files of the APK and its splits. */
+    private static List<String> namesFromApks(XC_LoadPackage.LoadPackageParam lp)
+    {
+        List<String> out = new ArrayList<>();
+        List<String> apks = new ArrayList<>();
+        if (lp.appInfo != null)
+        {
+            if (lp.appInfo.sourceDir != null) apks.add(lp.appInfo.sourceDir);
+            if (lp.appInfo.splitSourceDirs != null) apks.addAll(Arrays.asList(lp.appInfo.splitSourceDirs));
+        }
+        for (String apk : apks)
+        {
+            try
+            {
+                ZipFile zip = new ZipFile(apk);
+                try
+                {
+                    Enumeration<? extends ZipEntry> en = zip.entries();
+                    while (en.hasMoreElements())
+                    {
+                        ZipEntry e = en.nextElement();
+                        String n = e.getName();
+                        if (n.indexOf('/') < 0 && n.startsWith("classes") && n.endsWith(".dex") && e.getSize() < 48L * 1024 * 1024)
+                        {
+                            InputStream in = zip.getInputStream(e);
+                            try
+                            {
+                                dexClassNames(readAll(in), out);
+                            }
+                            finally
+                            {
+                                in.close();
+                            }
+                        }
+                    }
+                }
+                finally
+                {
+                    zip.close();
+                }
+            }
+            catch (Throwable ignored)
+            {
+            }
+        }
+        return out;
+    }
+
+    private static byte[] readAll(InputStream in) throws java.io.IOException
+    {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream(1 << 20);
+        byte[] buf = new byte[64 * 1024];
+        int r;
+        while ((r = in.read(buf)) > 0) bos.write(buf, 0, r);
+        return bos.toByteArray();
+    }
+
+    /** Lists the classes defined in a dex file by walking class_defs -> type_ids -> string_ids. */
+    private static void dexClassNames(byte[] b, List<String> out)
+    {
+        if (b.length < 0x70 || b[0] != 'd' || b[1] != 'e' || b[2] != 'x') return;
+        ByteBuffer bb = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN);
+        int strOff = bb.getInt(0x3C);
+        int typeOff = bb.getInt(0x44);
+        int clsSize = bb.getInt(0x60);
+        int clsOff = bb.getInt(0x64);
+        try
+        {
+            for (int i = 0; i < clsSize; i++)
+            {
+                int typeIdx = bb.getInt(clsOff + 32 * i);
+                int descIdx = bb.getInt(typeOff + 4 * typeIdx);
+                int p = bb.getInt(strOff + 4 * descIdx);
+                while ((b[p] & 0x80) != 0) p++; // skip the uleb128 length
+                p++;
+                int start = p;
+                while (b[p] != 0) p++;
+                if (b[start] == 'L' && b[p - 1] == ';')
+                {
+                    out.add(new String(b, start + 1, p - start - 2, "UTF-8").replace('/', '.'));
+                }
+            }
+        }
+        catch (Throwable ignored)
+        {
+        }
     }
 
     private static Object defaultFor(Class<?> t)
